@@ -30,6 +30,7 @@ LABELS = {'young2c-S': r'\texttt{young2c}, $DTD^{-1}$', 'young4c-S': r'\texttt{y
 THESIS = {'young2c': None, 'young3c': 1093, 'young4c': 724}
 DAMPING = (0.5, 0.2, 0.1, 0.05, 0.02, 0.01)
 ACCURACY = {'young4c-S': 2500, 'qc324': 3500}
+ROUNDING = [k for k in LABELS if k != 'qc2534']     # qc2534 does not converge
 
 
 def raw(name):
@@ -115,6 +116,15 @@ def task_damping(eps):
     return [eps] + [o.iterations for o in out]
 
 
+def task_rounding(key):
+    """Range of iteration counts when each entry of b is perturbed by at most machine epsilon (relative)."""
+    A = system(key)
+    b, g, u = rhs(A.shape[0]), np.random.default_rng(1), np.finfo(float).eps
+    bs = [b * (1 + u * g.integers(-1, 2, b.size)) for _ in range(SEEDS)]
+    count = lambda f: [f(A, c, tol=TOL, maxiter=MAXIT).iterations for c in bs]
+    return {n: [min(c), max(c)] for n, c in (('COCG', count(cocg)), ('COCR', count(cocr)))}
+
+
 def task_accuracy(key, name):
     A = system(key)
     return {'COCG': cocg, 'COCR': cocr}[name](A, rhs(A.shape[0]), tol=1e-16, maxiter=ACCURACY[key], record_true=True)
@@ -157,10 +167,12 @@ def main():
         sh = {k: ex.submit(task_short, k) for k in LABELS}
         yo = {k: ex.submit(task_young, k) for k in THESIS}
         da = [ex.submit(task_damping, e) for e in DAMPING]
+        ro = {k: ex.submit(task_rounding, k) for k in ROUNDING}
         ac = {(k, m): ex.submit(task_accuracy, k, m) for k in ACCURACY for m in ('COCG', 'COCR')}
         comp = {k: {**sh[k].result(), 'GMRES': gm[k].result()} for k in LABELS}
         young = {k: f.result() for k, f in yo.items()}
         damp = [f.result() for f in da]
+        rounding = {k: f.result() for k, f in ro.items()}
         hist = {k: f.result() for k, f in ac.items()}
 
     show = lambda q: str(q['it']) if q['status'] == 'converged' else '--'
@@ -179,7 +191,8 @@ def main():
                         'peak': float(o.updated.max())} for (k, m), o in hist.items()}
     (OUT / 'results.json').write_text(json.dumps(
         {'versions': {'python': platform.python_version(), 'numpy': np.__version__, 'scipy': scipy.__version__},
-         'comparison': comp, 'young_header_reading': young, 'damping': damp, 'accuracy': acc}, indent=1), encoding='utf8')
+         'comparison': comp, 'young_header_reading': young, 'damping': damp, 'rounding': rounding,
+         'accuracy': acc}, indent=1), encoding='utf8')
 
 
 if __name__ == '__main__':

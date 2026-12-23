@@ -74,7 +74,7 @@ and CSYM \cite{bunse1999} follows a different route based on unitary transformat
 
 This note is a corrected and extended version of the central chapter of the author's undergraduate thesis (Universidade
 de Santiago de Compostela, 2025; supervisor: Pilar Salgado). Its aims are to give the proofs that are often left to the
-reader, and to provide experiments that can be repeated exactly.
+reader, and to provide experiments that can be repeated with a single script.
 
 \section{Derivation}
 
@@ -269,7 +269,9 @@ value $1$ in a strip of width $0.2$. The matrices \texttt{qc324} and \texttt{qc2
 \textbf{Comparison.} In Table~\ref{tab:comparison} the three short-recurrence methods behave alike: their iteration counts differ by less than
 10\,\%. COCG is therefore a reasonable default, and COCR is preferable when a smoother residual matters (Figure~\ref{fig:acc}). Full GMRES needs
 fewer iterations, but it stores the whole basis. On \texttt{qc324} the short recurrences need about four times $n$ iterations, a consequence of the
-loss of conjugate orthogonality in floating-point arithmetic. For \texttt{qc2534} no method succeeds within its budget without preconditioning.
+loss of conjugate orthogonality in floating-point arithmetic. Counts of this kind are not sharp. Over 20 relative perturbations of the entries
+of $b$ of the size of the machine epsilon, COCG needs between 1251 and 1543 iterations on \texttt{qc324}, so its difference with COCR there is
+not significant; for the other convergent systems the range is below 4\,\%. Other platforms may therefore give slightly different counts. For \texttt{qc2534} no method succeeds within its budget without preconditioning.
 
 \begin{table}[ht]
 \centering
@@ -326,7 +328,8 @@ These experiments are small, use a single tolerance and mostly one right-hand si
 broader comparison with practical preconditioners on eddy current problems is the natural continuation.
 
 \paragraph{Reproducibility.} The solvers, their tests and the script that generates all tables and the figure are in the directories
-\texttt{python} and \texttt{note} of the repository that accompanies this note.
+\texttt{python} and \texttt{note} of the repository that accompanies this note. The MATLAB version, \texttt{cocg.m}, was run in GNU Octave 11.3 and
+agrees with the Python solver up to the rounding effects described in Section~\ref{sec:exp}.
 
 \paragraph{Use of AI tools.} The Python code, the experiments and the draft of this note were prepared with the assistance of Claude (Anthropic).
 
