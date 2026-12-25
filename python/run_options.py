@@ -1,0 +1,178 @@
+"""Experiments for shifted COCG on multi-asset Black-Scholes problems:  python run_options.py [section ...]  (about 1 minute)
+
+Writes note/generated/options.json and note/generated/options.png.  Times are CPU times, taken one after another."""
+import os
+for v in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
+    os.environ.setdefault(v, '1')
+import json
+import sys
+import time
+
+import numpy as np
+import scipy.sparse as sp
+import scipy.sparse.linalg as sla
+
+from csym import cocg
+from options import Market, grid, margrabe, price_and_greeks, setup
+from run_experiments import BLUE, MUTED, ORANGE, OUT, finish, plt
+from shifted import exp_action, parabola
+from timestepping import adi, crank_nicolson, lanczos_exp
+
+TOL = 1e-6
+TWO = Market(0.03, [0.2, 0.3], [[1, 0.5], [0.5, 1]])
+THREE = Market(0.03, [0.2, 0.3, 0.25], [[1, .5, .2], [.5, 1, -.3], [.2, -.3, 1]])
+
+
+class Counted(sla.LinearOperator):
+    """Counts products with a matrix (a block of k vectors counts as k)."""
+    def __init__(self, A):
+        super().__init__(A.dtype, A.shape)
+        self.A, self.count = A, 0
+
+    def _matmat(self, X):
+        self.count += X.shape[1]
+        return self.A @ X
+
+    def _matvec(self, x):
+        self.count += 1
+        return self.A @ x
+
+    def _adjoint(self):
+        return self                     # H is real symmetric
+
+
+def timed(f):
+    """CPU time of this process: one thread, and less sensitive to other programs than elapsed time."""
+    t = time.process_time()
+    out = f()
+    return out, time.process_time() - t
+
+
+def exchange():
+    """Exchange option, S1 = S2 = 100, one year: error against the closed form."""
+    exact, rows = margrabe(100, 100, 1.0, TWO), []
+    for n in (39, 79, 159):
+        H, b, g = setup(TWO, grid([20, 20], [500, 500], n), lambda S: np.maximum(S[0] - S[1], 0))
+        o = exp_action(H, b, 1.0, tol=1e-8, lower=TWO.c)
+        rows.append({'n': n, 'iterations': o.iterations, 'error': (o.w[0] * g).reshape(n, n)[n // 2, n // 2] - exact})
+    return {'exact': exact, 'grids': rows}
+
+
+def barrier(n):
+    """Basket call (strike 100) on three assets, knocked out when any price leaves (62.5, 160)."""
+    return setup(THREE, grid([62.5] * 3, [160] * 3, n), basket)
+
+
+def compare(n):
+    H, b, g = barrier(n)
+    nb, c = np.linalg.norm(b), THREE.c
+    o, t_shift = timed(lambda: exp_action(H, b, 1.0, tol=TOL, lower=c))
+    z, w = parabola(1.0, o.nodes)
+    dist = np.where(z.real >= -c, abs(z + c), abs(z.imag))
+
+    def separate():                     # one COCG run per node, each with an equal share of the same error bound
+        its = []
+        for s, tol in zip(z, TOL / z.size * dist / abs(w[0])):
+            its.append(cocg(H + s * sp.identity(b.size), b, tol=tol).iterations)
+        return its
+
+    its, t_sep = timed(separate)
+    C = Counted(H * -1.0)
+    ref, t_exp = timed(lambda: sla.expm_multiply(C, b, traceA=-H.diagonal().sum()))
+    return {'n': n, 'unknowns': b.size, 'nodes': z.size, 'price': (o.w[0] * g).reshape([n] * 3)[(n // 2,) * 3],
+            'shifted': {'products': o.iterations, 'seconds': t_shift, 'error': np.linalg.norm(o.w[0] - ref) / nb,
+                        'bound': o.bound[0] / nb},
+            'separate': {'products': sum(its), 'per_node': its, 'seconds': t_sep},
+            'expm_multiply': {'products': C.count, 'seconds': t_exp}}
+
+
+def maturities(n=29):
+    """Twelve monthly maturities from one Krylov space."""
+    H, b, _ = barrier(n)
+    t = np.arange(1, 13) / 12
+    o, sec = timed(lambda: exp_action(H, b, t, tol=TOL, lower=THREE.c))
+    ref = sla.expm_multiply(-H, b, start=1 / 12, stop=1.0, num=12)
+    err = np.linalg.norm(o.w - ref, axis=1) / np.linalg.norm(b)
+    one = exp_action(H, b, 1.0, tol=TOL, lower=THREE.c)
+    return {'n': n, 'nodes': o.nodes, 'products': o.iterations, 'seconds': sec, 'max_error': err.max(),
+            'max_bound': o.bound.max() / np.linalg.norm(b), 'one_maturity_products': one.iterations}
+
+
+def history(n=19):
+    H, b, _ = barrier(n)
+    nb, ref = np.linalg.norm(b), sla.expm_multiply(-H, b)
+    ks = list(range(2, 70, 3))
+    err = [np.linalg.norm(exp_action(H, b, 1.0, tol=0, N=14, lower=THREE.c, maxiter=k).w[0] - ref) / nb for k in ks]
+    bound = exp_action(H, b, 1.0, tol=0, N=14, lower=THREE.c, maxiter=ks[-1]).history[:, 0] / nb
+    fig, ax = plt.subplots(figsize=(4.6, 2.9), layout='constrained')
+    ax.plot(bound, color=ORANGE, lw=1.6, label='computable bound')
+    ax.plot(ks, err, color=BLUE, lw=1.6, marker='o', ms=3.5, label='actual error')
+    finish(ax, f'Three-asset barrier option, {b.size} unknowns')
+    ax.set_ylabel(r'error in $e^{-TH}b$, relative to $\|b\|_2$')
+    ax.legend(frameon=False, fontsize=8)
+    fig.savefig(OUT / 'options.png', dpi=160)
+    return {'k': ks, 'error': err, 'bound': [bound[k] for k in ks]}
+
+
+def basket(S):
+    return np.maximum(sum(S) / 3 - 100, 0)
+
+
+def versus(n=39, repeats=2):
+    """Time against error in e^{-TH} b for several accuracies; best of `repeats` runs, one after another."""
+    ax = grid([62.5] * 3, [160] * 3, n)
+    H, b, g = setup(THREE, ax, basket)
+    ref, nb = sla.expm_multiply(-H, b), np.linalg.norm(b)
+    s, step = np.ravel_multi_index((n // 2,) * 3, (n,) * 3), adi(THREE, ax)
+    runs = {'Shifted COCG': (lambda q: exp_action(H, b, 1.0, tol=q, lower=THREE.c).w[0], [1, 1e-2, 1e-3, 1e-4, 1e-6]),
+            'Lanczos, stored basis': (lambda q: lanczos_exp(H, b, 1.0, q), [25, 45, 60, 75, 110]),
+            'ADI (Craig-Sneyd)': (lambda q: step(b, 1.0, q), [5, 10, 20, 40, 80]),
+            'Crank-Nicolson + CG': (lambda q: crank_nicolson(H, b, 1.0, q)[0], [5, 10, 20, 40, 80])}
+    out = {}
+    for name, (f, params) in runs.items():
+        out[name] = []
+        for q in params:
+            w, t = min((timed(lambda: f(q)) for _ in range(repeats)), key=lambda p: p[1])
+            out[name].append({'parameter': q, 'seconds': t, 'error': np.linalg.norm(w - ref) / nb,
+                              'price_error': g[s] * (w[s] - ref[s])})
+    fig, axis = plt.subplots(figsize=(5.2, 3.3), layout='constrained')
+    styles = {'Shifted COCG': (BLUE, '-', 'o'), 'Lanczos, stored basis': (BLUE, '--', 'o'),
+              'ADI (Craig-Sneyd)': (ORANGE, '-', 's'), 'Crank-Nicolson + CG': (MUTED, '-', '^')}
+    for name, (c, ls, m) in styles.items():
+        axis.plot([r['seconds'] for r in out[name]], [r['error'] for r in out[name]], color=c, ls=ls, marker=m,
+                  ms=4, lw=1.4, label=name)
+    finish(axis, f'Three-asset barrier option, {b.size} unknowns')
+    axis.set_xscale('log')
+    axis.set_xlabel('CPU time (s, one thread)')
+    axis.set_ylabel(r'error in $e^{-TH}b$, relative to $\|b\|_2$')
+    axis.legend(frameon=False, fontsize=8)
+    fig.savefig(OUT / 'options_methods.png', dpi=160)
+    return out
+
+
+def greeks(n=39):
+    """Price, delta, gamma, theta and the seven parameter sensitivities, against the cost of the price alone."""
+    ax = grid([62.5] * 3, [160] * 3, n)
+    H, b, _ = setup(THREE, ax, basket)
+    _, t_price = timed(lambda: (setup(THREE, ax, basket), exp_action(H, b, 1.0, tol=TOL, lower=THREE.c)))
+    G, t_all = timed(lambda: price_and_greeks(THREE, ax, basket, 1.0, tol=TOL))
+    G = {k: v.tolist() if isinstance(v, np.ndarray) else v for k, v in G.items()}
+    return {'values': G, 'seconds_price': t_price, 'seconds_all': t_all}
+
+
+SECTIONS = {'exchange': exchange, 'barrier': lambda: [compare(n) for n in (9, 19, 39)], 'maturities': maturities,
+            'history': history, 'versus': versus, 'greeks': greeks}
+
+
+def main(names):
+    """Runs the given sections (all by default); each one is saved as soon as it is finished."""
+    path = OUT / 'options.json'
+    for name in names or SECTIONS:
+        out = json.loads(path.read_text(encoding='utf8')) if path.exists() else {}
+        out[name] = SECTIONS[name]()
+        path.write_text(json.dumps(out, indent=1, default=float), encoding='utf8')
+        print(name, 'done', flush=True)
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

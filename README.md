@@ -9,13 +9,45 @@ Método **Conjugate Orthogonal Conjugate Gradient** (COCG) para sistemas lineale
 | `python/csym.py` | COCG (con precondicionador y suavizado QMR) y COCR |
 | `python/test_csym.py`, `python/run_experiments.py` | Tests y generación de todas las tablas y figuras |
 | `note/cocg_note.pdf` | Nota técnica en inglés |
+| `python/shifted.py`, `python/options.py` | COCG desplazado y su aplicación a opciones multiactivo (Black–Scholes por integral de contorno) |
+| `python/timestepping.py` | Métodos con los que se compara: Crank–Nicolson, ADI (Craig–Sneyd modificado) y Lanczos |
+| `python/test_shifted.py`, `python/test_options.py`, `python/run_options.py` | Tests y experimentos de esa ampliación |
 
 ```
 pip install numpy scipy matplotlib pytest
 cd python
 python -m pytest
 python run_experiments.py      # unos 3 minutos
+python run_options.py          # entre 1 y 4 minutos; admite secciones: python run_options.py greeks
 cd ../note && pdflatex cocg_note && pdflatex cocg_note
 ```
 
 **Aviso.** Los ficheros `young*.mtx` declaran `symmetric`, pero sus datos no son simétricos; véase la sección 5 de la nota.
+
+## Ampliación: opciones multiactivo
+
+En log-precios y tras un cambio de variable, Black–Scholes con activos correlacionados es `w' = -Hw` con `H` real simétrica definida positiva. La integral de contorno lleva a sistemas `(z_j I + H) x_j = b`, complejos simétricos y con `b` real, en los que COCG no sufre *breakdown* (Proposición 3.2 de la nota). Un único espacio de Krylov sirve para todos los nodos y vencimientos, con una cota calculable del error.
+
+Opción sobre una cesta de tres activos con barrera, 59 319 incógnitas, tolerancia 1e-6:
+
+| Método | Productos con `H` |
+|---|---|
+| COCG desplazado | 112 |
+| COCG nodo a nodo | 691 |
+| `scipy.sparse.linalg.expm_multiply` (precisión de máquina) | 2062 |
+
+![Error y cota](note/generated/options.png)
+
+### Comparación en tiempo
+
+![Coste frente a precisión](note/generated/options_methods.png)
+
+- **Lanczos guardando la base es unas 2 o 3 veces más rápido** que COCG desplazado: comparten espacio de Krylov y el segundo actualiza un par de vectores complejos por nodo. A cambio, COCG desplazado ocupa menos memoria (unos 36 vectores reales frente a 110 en el caso más preciso) y da una cota del error.
+- Con error relativo en torno a 1e-3, suficiente para esta malla, ADI cuesta lo mismo que COCG desplazado. Por debajo de 1e-4 ganan con claridad los métodos de Krylov.
+- Un solo hilo, una sola máquina, mejor de dos medidas de tiempo de CPU.
+
+### Sensibilidades
+
+`price_and_greeks` devuelve el precio, delta, gamma, theta y las derivadas respecto al tipo de interés, las volatilidades y las correlaciones. Como `(z_j I + H)` es simétrica, el problema adjunto tiene la misma matriz, y **una segunda ejecución basta para todos los parámetros**. En el ejemplo anterior salen 14 sensibilidades por 2 veces el coste del precio. Comprobado con diferencias finitas del precio completo y con la fórmula de Margrabe (orden 2).
+
+Los ingredientes son conocidos (Weideman y Trefethen 2007; in 't Hout y Weideman 2011; Takayama et al. 2006), y el resultado equivale a la exponencial de Lanczos sin almacenar la base. Volatilidad constante. Desarrollado con asistencia de Claude (Anthropic).
