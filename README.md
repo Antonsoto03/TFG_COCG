@@ -50,4 +50,15 @@ Opción sobre una cesta de tres activos con barrera, 59 319 incógnitas, toleran
 
 `price_and_greeks` devuelve el precio, delta, gamma, theta y las derivadas respecto al tipo de interés, las volatilidades y las correlaciones. Como `(z_j I + H)` es simétrica, el problema adjunto tiene la misma matriz, y **una segunda ejecución basta para todos los parámetros**. En el ejemplo anterior salen 14 sensibilidades por 2 veces el coste del precio. Comprobado con diferencias finitas del precio completo y con la fórmula de Margrabe (orden 2).
 
-Los ingredientes son conocidos (Weideman y Trefethen 2007; in 't Hout y Weideman 2011; Takayama et al. 2006), y el resultado equivale a la exponencial de Lanczos sin almacenar la base. Volatilidad constante. Desarrollado con asistencia de Claude (Anthropic).
+### Relación con trabajos anteriores
+
+No es un método nuevo. Hasta donde sabemos, lo propio es la aplicación a opciones multiactivo y la comparación reproducible.
+
+- **Cálculo adjunto en los nodos del contorno, con un espacio de Krylov común a todos los desplazamientos:** Bakhos, Saibaba y Kitanidis, *J. Comput. Phys.* 299 (2015), 940–954 ([arXiv:1409.2556](https://arxiv.org/abs/1409.2556)), para problemas inversos parabólicos. Usan FOM y GMRES flexibles.
+- **Todas las griegas con un adjunto de la EDP:** Capriotti, Jiang y Macrina, *Int. J. Financ. Eng.* 2 (2015), 1550039.
+- **Gradiente conjugado con desplazamiento complejo:** McLean y Thomée, *ANZIAM J.* 53 (2011), 134–155 ([arXiv:1111.5105](https://arxiv.org/abs/1111.5105)).
+- **Integral de contorno en Black–Scholes y Heston:** in 't Hout y Weideman, *SIAM J. Sci. Comput.* 33 (2011), 763–785.
+- **Contorno parabólico:** Weideman y Trefethen, *Math. Comp.* 76 (2007), 1341–1356.
+- **COCG desplazado:** Takayama et al., *Phys. Rev. B* 73 (2006), 165108.
+
+El precio equivale a la exponencial de Lanczos sin almacenar la base. Volatilidad constante. Desarrollado con asistencia de Claude (Anthropic).

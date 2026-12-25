@@ -164,7 +164,8 @@ $\bil{r_0}{r_0}=2$ and $\bil{p_0}{Ap_0}=0$.
 An implementation should test both quantities relative to the size of the vectors,
 $\abs{\bil{r_k}{r_k}}\le\varepsilon\norm{r_k}_2^2$ and $\abs{\bil{p_k}{Ap_k}}\le\varepsilon\norm{p_k}_2\norm{Ap_k}_2$; an absolute
 threshold changes its meaning when $A$ or $b$ is rescaled. The following elementary result, which we do not claim to be new,
-shows a relevant case in which neither breakdown is possible.
+shows a relevant case in which neither breakdown is possible. For positive definite $H$ it is essentially contained in the work of
+McLean and Thom\'ee \cite{mclean2011}; see Remark~\ref{rem:mclean}.
 
 \begin{proposition}\label{prop:shift}
 Let $A=\zeta(H+\sigma I)$ be nonsingular with $H\in\R^{n\times n}$ symmetric and $\zeta,\sigma\in\C$, $\zeta\ne0$, and let
@@ -192,6 +193,14 @@ $\mu\norm{e}_2^2\le\abs{e^HAe}=\abs{(x-z)^HAe}\le\norm{A}_2\norm{e}_2\norm{x-z}_
 
 If $\sigma\notin\R$, the spectrum of $A$ lies on a line that does not contain the origin, so $\mu>0$.
 \end{proof}
+
+\begin{remark}\label{rem:mclean}
+McLean and Thom\'ee \cite{mclean2011} study the conjugate gradient iteration for $(zI+H)x=b$ with $H$ Hermitian positive definite and
+$z\in\C\setminus(-\infty,0]$, defined by the Galerkin condition $r_k\perp\K_k$. They prove that it does not break down, that it is
+quasi-optimal in the norm $(\abs{z}\norm{v}_2^2+v^HHv)^{1/2}$ with constant $\sec(\tfrac12\arg z)$, and that it converges linearly, with an
+explicit rate given by Chebyshev polynomials. If $H$ is real and $r_0$ is a multiple of a real vector, that condition is the one in
+Proposition~\ref{prop:shift}, so their iterates are those of COCG. The proposition also allows indefinite $H$ when the shift is not real.
+\end{remark}
 
 The proposition covers $(zI-H)x=b$ with $z\notin\R$, and the Helmholtz equation with constant damping, both for real $b$. It does not
 cover a genuinely complex $b$ or variable damping.
@@ -342,6 +351,8 @@ agrees with the Python solver up to the rounding effects described in Section~\r
 \emph{SIAM J. Sci. Stat. Comput.} 13 (1992), 425--448.
 \bibitem{greenbaum1997} A. Greenbaum, Estimating the attainable accuracy of recursively computed residual methods,
 \emph{SIAM J. Matrix Anal. Appl.} 18 (1997), 535--551.
+\bibitem{mclean2011} W. McLean and V. Thom\'ee, Iterative solution of shifted positive-definite linear systems arising in a numerical method
+for the heat equation based on Laplace transformation and quadrature, \emph{ANZIAM J.} 53 (2011), 134--155. Preprint: arXiv:1111.5105.
 \bibitem{mmyoung} Matrix Market, \emph{YOUNG1C: Acoustic scattering},
 \url{https://math.nist.gov/MatrixMarket/data/Harwell-Boeing/acoust/young1c.html}, accessed December 2026.
 \bibitem{sogabe2007} T. Sogabe and S.-L. Zhang, A COCR method for solving complex symmetric linear systems,
