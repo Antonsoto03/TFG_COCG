@@ -8,9 +8,10 @@ from dataclasses import dataclass
 
 import numpy as np
 import scipy.sparse as sp
+from scipy.linalg import eigh
 from scipy.special import ndtr
 
-from shifted import exp_action
+from shifted import exp_action, quadrature_bound, resolvent
 
 
 @dataclass
@@ -102,14 +103,27 @@ def _derivatives(market):
     return out
 
 
-def price_and_greeks(market, axes, payoff, T, tol=1e-8):
+def relative_bound(da, a):
+    """gamma = max |eigenvalue of a^{-1} da|, so that  |u^T G v| <= gamma ||u||_E ||v||_E  on every grid.
+
+    E and G are the matrices of -(1/2) sum a_ij d_ij and -(1/2) sum da_ij d_ij, and ||v||_E^2 = v^H E v.  Reason:
+    the matrix of a positive semidefinite `a` is positive semidefinite, and gamma a +- da are such matrices.
+    """
+    return abs(eigh(da, a, eigvals_only=True)).max()
+
+
+def price_and_greeks(market, axes, payoff, T, tol=1e-8, N=None):
     """Price at the central node and its sensitivities, from two shifted COCG runs.
 
     With P = g_s e_s^T w and w = Re sum_j c_j (z_j I + H)^{-1} b, the symmetry of z_j I + H gives
         e_s^T dw = -Re sum_j c_j y_j^T dH x_j + v^T db,   (z_j I + H) y_j = e_s,   v = Re sum_j c_j y_j,
     without conjugation.  The second run, for the y_j, serves every parameter of the model.  Delta, gamma and
     theta come from the first run alone.  The parameter sensitivities are the exact derivatives of the discrete
-    price (up to solver errors); the stopping bound controls the two runs, not the products y_j^T dH x_j.
+    price, up to solver errors.
+
+    out['error'] bounds the distance of every output to its exact semidiscrete value (Krylov error of both runs
+    plus contour quadrature).  It needs market.c >= 0 and leaves out rounding errors and the error of the spatial
+    grid, which is usually the largest one.
     """
     n = [g.size for g in axes]
     mid = [m // 2 for m in n]
@@ -117,20 +131,34 @@ def price_and_greeks(market, axes, payoff, T, tol=1e-8):
     H, b, gauge = setup(market, axes, payoff)
     e = np.zeros(b.size)
     e[s] = 1
-    X = exp_action(H, b, T, tol=tol, lower=market.c)
-    Y = exp_action(H, e, T, tol=tol, lower=market.c)
+    X = exp_action(H, b, T, tol=tol, lower=market.c, N=N)
+    Y = exp_action(H, e, T, tol=tol, lower=market.c, N=N)
     c, w, v = X.weights[0], X.w[0], Y.w[0]
     u = (gauge * w).reshape(n)
     spot = np.exp([g[k] for g, k in zip(axes, mid)])
     out = {'price': u[tuple(mid)], 'theta': -gauge[s] * (H[s] @ w).item(), 'iterations': (X.iterations, Y.iterations)}
+
+    nb, (eta, kappa), q = np.linalg.norm(b), resolvent(X.z, market.c), quadrature_bound(T, X.nodes, market.c)
+    ac, rx, ry = abs(c), X.residuals, Y.residuals
+    y2 = np.linalg.norm(Y.x, axis=1)
+    werr = X.bound[0] + q[0] * nb                                           # ||w - w_exact||_2
+    at_mid = min(X.bound[0], ac @ ((y2 + eta * ry) * rx)) + q[0] * nb       # |w_s - exact|, from e_s = (z_j I + H) y_j
+    err = {'price': gauge[s] * at_mid, 'theta': gauge[s] * np.sqrt(H[s].multiply(H[s]).sum()) * werr,
+           'delta': [], 'gamma': []}
+    G = gauge.reshape(n)
     delta, gamma = [], []
     for i, g in enumerate(axes):
         h = g[1] - g[0]
-        lo, up = (u[tuple(k + q * (i == l) for l, k in enumerate(mid))] for q in (-1, 1))
+        left, right = (tuple(k + side * (i == l) for l, k in enumerate(mid)) for side in (-1, 1))
+        lo, up = u[left], u[right]
         ux, uxx = (up - lo) / (2 * h), (up - 2 * u[tuple(mid)] + lo) / h ** 2
         delta.append(ux / spot[i])
         gamma.append((uxx - ux) / spot[i] ** 2)
+        err['delta'].append(np.hypot(G[left], G[right]) / (2 * h * spot[i]) * werr)
+        coef = [G[right] * (1 / h ** 2 - 1 / (2 * h)), 2 * gauge[s] / h ** 2, G[left] * (1 / h ** 2 + 1 / (2 * h))]
+        err['gamma'].append(np.linalg.norm(coef) / spot[i] ** 2 * werr)
     out['delta'], out['gamma'] = np.array(delta), np.array(gamma)
+    err['delta'], err['gamma'] = np.array(err['delta']), np.array(err['gamma'])
 
     xs = X.x.view(float).reshape(len(c), -1, 2)                             # real and imaginary parts, so that
     cy = c[:, None] * Y.x                                                   # D is only applied to real vectors
@@ -143,7 +171,19 @@ def price_and_greeks(market, axes, payoff, T, tol=1e-8):
     offs = [(g - g.mean()).reshape([-1 if k == i else 1 for k in range(len(n))]) for i, g in enumerate(axes)]
     first = [np.sum((v * b).reshape(n) * o) for o in offs]                     # v^T (x_i - mid_i) b
     at_s = np.array([(g - g.mean())[k] for g, k in zip(axes, mid)])
+
+    def energy(norm2, at_rhs, res):                                      # ||x_j||_E, from x^H (z_j I + H) x = x^H (b - r)
+        return np.sqrt(np.maximum(at_rhs.real - (X.z.real + market.c) * norm2 ** 2 + norm2 * res, 0))
+
+    x2 = np.linalg.norm(X.x, axis=1)
+    xE, yE = energy(x2, X.x.conj() @ b, rx), energy(y2, Y.x[:, s].conj(), ry)
+    krylov_E = ac @ (kappa * (ry * xE + yE * rx) + kappa ** 2 * rx * ry)
+    krylov_2 = ac @ (eta * (ry * x2 + y2 * rx) + eta ** 2 * rx * ry)
     for name, (da, dtheta, dc) in _derivatives(market).items():
+        db = np.linalg.norm(b.reshape(n) * sum(t * o for t, o in zip(dtheta, offs)))
+        err[name] = gauge[s] * (relative_bound(da, market.a) * (krylov_E + q[1] * nb) + abs(dc) * (krylov_2 + q[2] * nb)
+                                + db * (Y.bound[0] + q[0]) + abs(dtheta @ at_s) * at_mid)
         dw = sum(da[ij] * q for ij, q in pair.items()) - dc * mass - dtheta @ first
         out[name] = gauge[s] * (dw + (dtheta @ at_s) * w[s])
+    out['error'] = err
     return out

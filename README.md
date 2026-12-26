@@ -50,6 +50,8 @@ Opción sobre una cesta de tres activos con barrera, 59 319 incógnitas, toleran
 
 `price_and_greeks` devuelve el precio, delta, gamma, theta y las derivadas respecto al tipo de interés, las volatilidades y las correlaciones. Como `(z_j I + H)` es simétrica, el problema adjunto tiene la misma matriz, y **una segunda ejecución basta para todos los parámetros**. En el ejemplo anterior salen 14 sensibilidades por 2 veces el coste del precio. Comprobado con diferencias finitas del precio completo y con la fórmula de Margrabe (orden 2).
 
+`out['error']` acota el error de cada salida respecto al problema semidiscreto, a partir de los residuos de las dos ejecuciones y con constantes que no dependen de la malla ([demostración](note/greeks_bound.pdf)). En el ejemplo, con tolerancia 1e-6, garantiza un error menor que 0,034 en todas las derivadas respecto a los parámetros; el real es 2e-5. Para delta, gamma y theta la cota es válida, pero demasiado pesimista para usarla. No incluye el error de la malla ni el de redondeo.
+
 ### Relación con trabajos anteriores
 
 No es un método nuevo. Hasta donde sabemos, lo propio es la aplicación a opciones multiactivo y la comparación reproducible.

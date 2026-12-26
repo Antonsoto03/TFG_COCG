@@ -156,12 +156,31 @@ def greeks(n=39):
     H, b, _ = setup(THREE, ax, basket)
     _, t_price = timed(lambda: (setup(THREE, ax, basket), exp_action(H, b, 1.0, tol=TOL, lower=THREE.c)))
     G, t_all = timed(lambda: price_and_greeks(THREE, ax, basket, 1.0, tol=TOL))
+    G.pop('error')                                                         # see greeks_bound
     G = {k: v.tolist() if isinstance(v, np.ndarray) else v for k, v in G.items()}
     return {'values': G, 'seconds_price': t_price, 'seconds_all': t_all}
 
 
+def greeks_bound():
+    """Computable error bounds of all outputs against their errors; reference: the same code with tol = 1e-12."""
+    flat = lambda G: {f'{k}{i + 1}' if np.size(v) > 1 else k: float(q) for k, v in G.items() if k != 'iterations'
+                      for i, q in enumerate(np.ravel(v))}
+    out = []
+    for n, tols in ((9, [1e-6]), (19, [1e-6]), (39, [1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8])):
+        ax = grid([62.5] * 3, [160] * 3, n)
+        ref = price_and_greeks(THREE, ax, basket, 1.0, tol=1e-12)
+        ref_bound, ref = flat(ref.pop('error')), flat(ref)
+        for tol in tols:
+            G = price_and_greeks(THREE, ax, basket, 1.0, tol=tol)
+            bound, G_ = flat(G.pop('error')), flat(G)
+            out.append({'n': n, 'tol': tol, 'products': sum(G['iterations']), 'bound': bound,
+                        'error': {k: abs(G_[k] - ref[k]) for k in ref}, 'reference_bound': ref_bound})
+    return out
+
+
 SECTIONS = {'exchange': exchange, 'barrier': lambda: [compare(n) for n in (9, 19, 39)], 'maturities': maturities,
-            'history': history, 'versus': versus, 'greeks': greeks}
+            'history': history, 'versus': versus, 'greeks': greeks,
+            'greeks_bound': greeks_bound}
 
 
 def main(names):

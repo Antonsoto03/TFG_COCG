@@ -1,8 +1,10 @@
 import numpy as np
 import pytest
+import scipy.linalg as sl
 import scipy.sparse.linalg as sla
 
-from options import Market, geometric_put, grid, margrabe, price_and_greeks, setup
+from options import (Market, _derivatives, differences, geometric_put, grid, margrabe, price_and_greeks, relative_bound,
+                     setup)
 from shifted import exp_action
 from timestepping import adi, crank_nicolson, lanczos_exp, mcs_step, mcs_theta
 
@@ -92,3 +94,72 @@ def test_greeks_converge_to_margrabe_with_order_two():
     for name, value in ref.items():
         ratio = np.max(abs(coarse[name] - np.array(value))) / np.max(abs(fine[name] - np.array(value)))
         assert 3.5 < ratio < 5.5, name
+
+
+# ---------------------------------------------------------------- error bounds of the sensitivities
+
+def random_market(g, d, r=0.03):
+    C = np.cov(g.standard_normal((d, 3 * d)))
+    return Market(r, g.uniform(0.1, 0.5, d), C / np.sqrt(np.outer(np.diag(C), np.diag(C))))
+
+
+def form(a, D):
+    """Dense matrix of -(1/2) sum a_ij d_ij."""
+    return -sum(a[i, j] * (0.5 if i == j else 1.0) * M for (i, j), M in D.items()).toarray()
+
+
+def exact_outputs(mk, ax, payoff, T):
+    """Outputs of price_and_greeks from a dense eigendecomposition (Daletskii-Krein formula for the derivatives)."""
+    n = [g.size for g in ax]
+    mid = tuple(m // 2 for m in n)
+    s, D = np.ravel_multi_index(mid, n), differences(ax)
+    H, b, gauge = setup(mk, ax, payoff)
+    lam, Q = np.linalg.eigh(H.toarray())
+    f = np.exp(-T * lam)
+    w, v = Q @ (f * (Q.T @ b)), Q @ (f * Q[s])
+    x = T * np.subtract.outer(lam, lam) / 2
+    divided = -T * np.exp(-T * np.add.outer(lam, lam) / 2 + abs(x)) * np.where(
+        abs(x) < 1e-8, 1.0, -np.expm1(-2 * abs(x)) / np.maximum(2 * abs(x), 1e-300))
+    M = Q @ (np.outer(Q[s], Q.T @ b) * divided) @ Q.T
+    off = [(q - g.mean()).ravel() for q, g in zip(np.meshgrid(*ax, indexing='ij'), ax)]
+    u, spot = (gauge * w).reshape(n), np.exp([g[k] for g, k in zip(ax, mid)])
+    out = {'price': u[mid], 'theta': -gauge[s] * (H @ w)[s], 'delta': [], 'gamma': []}
+    for i, g in enumerate(ax):
+        h, line = g[1] - g[0], u[tuple(slice(None) if k == i else m for k, m in enumerate(mid))]
+        lo, up = line[mid[i] - 1], line[mid[i] + 1]
+        ux = (up - lo) / (2 * h)
+        out['delta'].append(ux / spot[i])
+        out['gamma'].append(((up - 2 * u[mid] + lo) / h ** 2 - ux) / spot[i] ** 2)
+    for name, (da, dtheta, dc) in _derivatives(mk).items():
+        dH, o = form(da, D) + dc * np.eye(b.size), sum(t * q for t, q in zip(dtheta, off))
+        out[name] = gauge[s] * ((M * dH).sum() - v @ (o * b) + o[s] * w[s])
+    return out
+
+
+@pytest.mark.parametrize('d, n', [(2, 5), (2, 14), (3, 6)])
+def test_relative_bound_does_not_depend_on_the_grid(d, n):
+    """The spectrum of (G, E) lies in [-gamma, gamma], also for unequal spacings and strong correlations."""
+    g = np.random.default_rng(d + n)
+    for _ in range(4):
+        mk = random_market(g, d)
+        D = differences(grid(np.full(d, 50.0), g.uniform(80, 900, d), n))
+        E = form(mk.a, D)
+        for name, (da, _, _) in _derivatives(mk).items():
+            ratio = abs(sl.eigh(form(da, D), E, eigvals_only=True)).max()
+            assert ratio <= relative_bound(da, mk.a) * (1 + 1e-9), name
+
+
+@pytest.mark.parametrize('d, n, seed', [(2, 15, 0), (2, 15, 1), (2, 21, 2), (3, 7, 3), (3, 7, 4)])
+def test_error_bounds_hold_for_every_output(d, n, seed):
+    """Loose tolerances test the Krylov part; N = 5 and 8 nodes, with a tight tolerance, the quadrature part."""
+    g = np.random.default_rng(seed)
+    mk, T = random_market(g, d), g.uniform(0.2, 2)
+    ax = grid(np.full(d, 100 / g.uniform(1.5, 5)), 100 * g.uniform(1.5, 5, d), n)
+    payoff = exchange if d == 2 else basket
+    ref = exact_outputs(mk, ax, payoff, T)
+    for kw in (dict(tol=1e-1), dict(tol=1e-3), dict(tol=1e-6), dict(tol=1e-9), dict(tol=1e-11, N=5), dict(tol=1e-11, N=8)):
+        out = price_and_greeks(mk, ax, payoff, T, **kw)
+        assert set(ref) == set(out['error'])
+        for name, value in ref.items():
+            assert np.all(abs(out[name] - np.array(value)) <= out['error'][name]), (name, kw)
+    assert all(np.max(price_and_greeks(mk, ax, payoff, T, tol=1e-10)['error'][k]) < 1e-3 for k in ref)

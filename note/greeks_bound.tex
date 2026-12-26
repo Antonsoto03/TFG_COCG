@@ -1,0 +1,179 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.6cm]{geometry}
+\usepackage{amsmath,amssymb,graphicx}
+% Optional packages: used when installed, with minimal substitutes otherwise.
+\IfFileExists{microtype.sty}{\usepackage{microtype}}{}
+\IfFileExists{booktabs.sty}{\usepackage{booktabs}}{%
+  \newcommand{\toprule}{\hline\noalign{\vskip2pt}}%
+  \newcommand{\midrule}{\noalign{\vskip2pt}\hline\noalign{\vskip2pt}}%
+  \newcommand{\bottomrule}{\noalign{\vskip2pt}\hline}%
+  \def\cmidrule(##1)##2{\cline{##2}}}
+\IfFileExists{amsthm.sty}{\usepackage{amsthm}}{%
+  \newcommand{\theoremstyle}[1]{}%
+  \newenvironment{proof}{\par\noindent\textit{Proof.}\ }{\hfill$\square$\par\medskip}}
+\IfFileExists{ltxcmds.sty}{\usepackage[hidelinks]{hyperref}}{%
+  \IfFileExists{url.sty}{\usepackage{url}}{\newcommand{\url}[1]{\texttt{##1}}}}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\theoremstyle{definition}
+\newtheorem{example}[theorem]{Example}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\C}{\mathbb{C}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\K}{\mathcal{K}}
+\newcommand{\bil}[2]{[#1,#2]}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\newcommand{\abs}[1]{\lvert #1\rvert}
+\DeclareMathOperator{\spn}{span}
+\DeclareMathOperator{\conv}{conv}
+\DeclareMathOperator{\dist}{dist}
+\DeclareMathOperator{\diag}{diag}
+\makeatletter\newcommand{\tableinput}[1]{\@@input #1 }\makeatother
+
+\title{A computable error bound for adjoint sensitivities\\ from shifted Krylov solves}
+\author{Antón Soto Martínez}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+The sensitivities of a multi-asset Black--Scholes price can be computed from two families of shifted linear systems, a forward and an
+adjoint one. We bound their error by the residual norms of both families, with constants that depend neither on the grid nor on
+quantities that are unknown in practice, and we include the error of the contour quadrature. The argument is elementary. In the example
+the bound for the model parameters is about two to four orders of magnitude above the error at the usual tolerances; for delta, gamma
+and theta it is valid but too pessimistic to be useful.
+\end{abstract}
+
+\section{Setting}
+For $d$ assets with covariance matrix $a=(\rho_{ij}\sigma_i\sigma_j)$, positive definite, a change of variables in log-prices and central
+differences lead to $w'=-Hw$, $w(0)=b$, with
+\[
+H=E(a)+cI,\qquad E(a)=-\tfrac12\sum_{i,j}a_{ij}D_{ij},\qquad c\ge0,
+\]
+where $D_{ij}$ is the matrix of $\partial_{ij}$ on a uniform grid in each direction, with zero Dirichlet data: $D_{ii}$ comes from $(1,-2,1)/h_i^2$, and
+$D_{ij}=C_iC_j$ for $i\neq j$, with $C_i$ the skew-symmetric matrix of $(-1,0,1)/(2h_i)$. With the nodes $z_j$ and weights $c_j$ of a
+parabolic contour \cite{wt}, $w(T)\approx\operatorname{Re}\sum_jc_jx_j$ with $(z_jI+H)x_j=b$. Let $e_s$ be the unit vector of the node of interest and
+$(z_jI+H)y_j=e_s$. For a parameter of the model, $\partial H=G+\partial c\,I$ with $G=E(\partial a)$, and since $H$ is real symmetric
+\begin{equation}\label{eq:sens}
+e_s^T\,\partial(e^{-TH})\,b\;\approx\;-\operatorname{Re}\sum_jc_j\,y_j^T\,\partial H\,x_j .
+\end{equation}
+This forward--adjoint formula at the contour nodes is that of Bakhos, Saibaba and Kitanidis \cite{bakhos}. The computed vectors $\hat x_j,\hat y_j$
+have residuals $r_j=b-(z_jI+H)\hat x_j$ and $q_j=e_s-(z_jI+H)\hat y_j$. Write $\norm{v}_E^2=v^HE(a)v$.
+
+\section{The bound}
+\begin{lemma}\label{lem:form}
+Let $\gamma=\max\abs{\lambda(a^{-1}\partial a)}$. Then $E(a)$ is positive semidefinite, and $\abs{u^TGv}\le\gamma\norm{u}_E\norm{v}_E$ for all
+complex $u,v$ and every grid.
+\end{lemma}
+\begin{proof}
+First, $E(m)\ge0$ for every symmetric positive semidefinite $m$. Since $C_i^T=-C_i$ and the $C_i$ commute, $-D_{ij}=C_i^TC_j$ for $i\ne j$, so
+\[
+E(m)=\tfrac12\sum_{i,j}m_{ij}\,C_i^TC_j+\tfrac12\sum_im_{ii}\,(-D_{ii}-C_i^TC_i).
+\]
+The first sum is $\ge0$ because $v^H(\cdot)v=\sum_{ij}m_{ij}(C_iv)^H(C_jv)$. In the second, extend $v$ by zero outside the grid in direction $i$:
+$-v^HD_{ii}v$ is the squared norm of the forward difference of $v$ over all integers, which equals that of the backward difference;
+$C_iv$ is the restriction to the grid of the average of both, so $\norm{C_iv}_2^2\le-v^HD_{ii}v$. As $m_{ii}\ge0$, the claim follows.
+
+By definition of $\gamma$, $\gamma a\pm\partial a$ is positive semidefinite, and $E$ is linear, so $\gamma E(a)\pm G\ge0$. Hence
+$\abs{v^HGv}\le\gamma\norm{v}_E^2$ for all $v$. Since $E(a)$ is positive definite (it is semidefinite for $a-\varepsilon I$, and $-D_{ii}>0$),
+the symmetric matrix $E(a)^{-1/2}GE(a)^{-1/2}$ has 2-norm at most $\gamma$. Finally $u^TGv=\bar u^HGv$ and $\norm{\bar u}_E=\norm{u}_E$, as $E(a)$ is real.
+\end{proof}
+
+\begin{lemma}\label{lem:res}
+Let $s=z+c\notin(-\infty,0]$. Then $\norm{(zI+H)^{-1}r}_2\le\eta\norm{r}_2$ and $\norm{(zI+H)^{-1}r}_E\le\kappa\norm{r}_2$, with
+\[
+\eta=\frac1{\dist(-s,[0,\infty))},\qquad \kappa=\max_{m\ge0}\frac{\sqrt m}{\abs{s+m}}=\frac1{\sqrt{2(\abs s+\operatorname{Re}s)}} .
+\]
+\end{lemma}
+\begin{proof}
+Diagonalize $E(a)$, whose eigenvalues $m$ are nonnegative. The maximum of $m/(\abs s^2+2m\operatorname{Re}s+m^2)$ is attained at $m=\abs s$.
+\end{proof}
+
+\begin{theorem}\label{thm:bound}
+Let $\eta_j,\kappa_j$ be the constants of Lemma~\ref{lem:res} at $z_j$. The error of \eqref{eq:sens} due to replacing $x_j,y_j$ by $\hat x_j,\hat y_j$ is at most
+\begin{multline*}
+\gamma\sum_j\abs{c_j}\bigl(\kappa_j\norm{q_j}\norm{\hat x_j}_E+\kappa_j\norm{r_j}\norm{\hat y_j}_E+\kappa_j^2\norm{q_j}\norm{r_j}\bigr)\\
++\abs{\partial c}\sum_j\abs{c_j}\bigl(\eta_j\norm{q_j}\norm{\hat x_j}+\eta_j\norm{r_j}\norm{\hat y_j}+\eta_j^2\norm{q_j}\norm{r_j}\bigr),
+\end{multline*}
+with 2-norms unless indicated, and
+\begin{equation}\label{eq:energy}
+\norm{\hat x_j}_E^2\le\operatorname{Re}(\hat x_j^Hb)-\operatorname{Re}(z_j+c)\norm{\hat x_j}^2+\norm{\hat x_j}\norm{r_j},
+\end{equation}
+and likewise for $\hat y_j$ with $e_s$ and $q_j$.
+\end{theorem}
+\begin{proof}
+With $\delta x=x-\hat x$ and $\delta y=y-\hat y$,
+$y^T\partial H\,x-\hat y^T\partial H\,\hat x=\delta y^T\partial H\,\hat x+\hat y^T\partial H\,\delta x+\delta y^T\partial H\,\delta x$. Apply Lemma~\ref{lem:form} to $G$,
+the Cauchy--Schwarz inequality to $\partial c\,I$, and Lemma~\ref{lem:res} to $\delta x=(zI+H)^{-1}r$ and $\delta y=(zI+H)^{-1}q$. For \eqref{eq:energy}, take the real part
+of $\hat x^H(zI+H)\hat x=\hat x^H(b-r)$.
+\end{proof}
+
+\begin{remark}
+No orthogonality of the iterates is used, so the bound holds for any solver. It needs no further product with $H$, and only $\gamma$ and $\partial c$
+change from one parameter to another. Using $\norm{G}_2$ instead of $\gamma$ would bring in a factor of order $h^{-2}$.
+\end{remark}
+
+\begin{remark}[Quadrature]
+By the two lemmas, $\abs{e_s^T(zI+H)^{-1}\partial H(zI+H)^{-1}b}\le(\gamma\kappa^2+\abs{\partial c}\eta^2)\norm b$ for every $z$ on the contour and on its
+shifted copies to the right of $-c$. The classical estimate for the midpoint rule of a function that is analytic in a strip then
+bounds the quadrature error by scalar integrals of $\abs{e^{zT}}$ times these constants \cite{tw}. The code evaluates them numerically and adds the discarded nodes.
+\end{remark}
+
+The remaining terms of the sensitivity, from $\partial b$ and from the change of variables, are linear in $\sum c_jy_j$ and $\sum c_jx_j$ and are bounded
+with $\eta_j$. The adjoint also improves the bound of the price itself:
+$\abs{e_s^T\delta x_j}=\abs{y_j^Tr_j}\le(\norm{\hat y_j}+\eta_j\norm{q_j})\norm{r_j}$.
+
+\section{Experiment}
+Table~\ref{tab:bound} shows a basket call on three assets with knock-out barriers, $39^3=59\,319$ unknowns. The reference is the same code with
+tolerance $10^{-12}$. In addition, the tests of the repository compare every output with a dense eigendecomposition for random markets on small
+grids, and check that each constant is nearly attained.
+
+\begin{table}[ht]
+\centering
+\caption{Bounds and errors. ``Parameters'': maximum over the interest rate, three volatilities and three correlations. Products: with $H$, both runs.}
+\label{tab:bound}
+\begin{tabular}{rrrrrr}
+\toprule
+& & \multicolumn{2}{c}{price} & \multicolumn{2}{c}{parameters}\\
+tolerance & products & bound & error & bound & error\\
+\midrule
+$10^{-3}$ & 123 & $1.6\cdot10^{-1}$ & $2.7\cdot10^{-4}$ & $3.2\cdot10^{1}$ & $2.4\cdot10^{-1}$ \\
+$10^{-4}$ & 156 & $1.8\cdot10^{-2}$ & $3.3\cdot10^{-6}$ & $3.3\cdot10^{0}$ & $1.3\cdot10^{-2}$ \\
+$10^{-5}$ & 183 & $2.3\cdot10^{-3}$ & $3.4\cdot10^{-7}$ & $3.2\cdot10^{-1}$ & $4.3\cdot10^{-4}$ \\
+$10^{-6}$ & 207 & $2.8\cdot10^{-4}$ & $6.3\cdot10^{-8}$ & $3.4\cdot10^{-2}$ & $2.3\cdot10^{-5}$ \\
+$10^{-7}$ & 230 & $3.4\cdot10^{-5}$ & $5.4\cdot10^{-9}$ & $3.6\cdot10^{-3}$ & $4.1\cdot10^{-7}$ \\
+$10^{-8}$ & 253 & $4.0\cdot10^{-6}$ & $1.4\cdot10^{-10}$ & $3.5\cdot10^{-4}$ & $2.2\cdot10^{-8}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Limits.} The bound is pessimistic. Krylov convergence is fast, so this costs extra iterations rather than orders of magnitude: a guaranteed error
+of $0.034$ in all parameters takes 207 products, and interpolating in the table that error is actually reached after about 145. Delta, gamma and theta are bounded through
+$\norm{\delta w}_2$, which overestimates by $10^4$ or more here; we do not recommend using those bounds as a stopping criterion. The bound refers to the semidiscrete
+problem: it does not include the error of the spatial grid, which is usually the largest one, nor rounding errors. It uses the residual norms updated
+by the recurrences, which agree with the true ones to six digits for tolerances $10^{-6}$ and $10^{-8}$, but not for $10^{-12}$.
+
+\paragraph{Relation to other work.} Bakhos et al.\ \cite{bakhos} estimate the error of the forward solution. Kandolf et al.\ \cite{kandolf} give a priori bounds and heuristic
+a posteriori estimates for Fréchet derivatives of matrix functions. We have not found the bound of Theorem~\ref{thm:bound} in the works we consulted, but
+its ingredients are standard and we do not claim that it is new.
+
+\paragraph{Acknowledgement.} Developed with the assistance of Claude (Anthropic).
+
+\begin{thebibliography}{9}
+\bibitem{bakhos} T. Bakhos, A. K. Saibaba and P. K. Kitanidis, A fast algorithm for parabolic PDE-based inverse problems based on Laplace transforms
+and flexible Krylov solvers, \emph{J. Comput. Phys.} 299 (2015), 940--954.
+\bibitem{kandolf} P. Kandolf, A. Koskela, S. D. Relton and M. Schweitzer, Computing low-rank approximations of the Fréchet derivative of a matrix function
+using Krylov subspace methods, \emph{Numer. Linear Algebra Appl.} 28 (2021), e2401.
+\bibitem{tw} L. N. Trefethen and J. A. C. Weideman, The exponentially convergent trapezoidal rule, \emph{SIAM Rev.} 56 (2014), 385--458.
+\bibitem{wt} J. A. C. Weideman and L. N. Trefethen, Parabolic and hyperbolic contours for computing the Bromwich integral, \emph{Math. Comp.} 76 (2007),
+1341--1356.
+\end{thebibliography}
+\end{document}

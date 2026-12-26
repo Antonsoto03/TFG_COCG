@@ -4,7 +4,7 @@ import scipy.linalg as la
 
 from csym import cocg
 from options import Market, grid, operator
-from shifted import exp_action, parabola, shifted_cocg
+from shifted import exp_action, parabola, quadrature_bound, resolvent, shifted_cocg
 
 never = lambda res: False
 
@@ -91,3 +91,27 @@ def test_operator_is_symmetric_and_bounded_below(rho):
     H = operator(mk, grid([50, 40], [200, 220], 14)).toarray()
     assert np.array_equal(H, H.T)
     assert np.linalg.eigvalsh(H)[0] >= mk.c > 0
+
+
+@pytest.mark.parametrize('lower', [0.0, 0.05, 3.0])
+def test_resolvent_constants_are_the_suprema(lower):
+    z = np.array([3 + 4j, -9 + 10j, -20 + 2j, 0.3 + 0.1j])
+    m = np.concatenate([[0], np.logspace(-6, 6, 200001)])[:, None]          # spectrum of E = H - lower I
+    eta, kappa = resolvent(z, lower)
+    R = 1 / abs(z + lower + m)
+    assert np.allclose(R.max(axis=0), eta, rtol=1e-6) and np.allclose((np.sqrt(m) * R).max(axis=0), kappa, rtol=1e-6)
+
+
+@pytest.mark.parametrize('t', [0.1, 1.0, 5.0])
+@pytest.mark.parametrize('lower', [0.0, 0.05, 1.0])
+@pytest.mark.parametrize('N', [4, 6, 10, 14])
+def test_quadrature_bound_holds_and_is_sharp_to_a_factor_ten(t, lower, N):
+    """Scalar case, F(z) = 1/(z+a), m/(z+a)^2 and 1/(z+a)^2 with a = lower + m, whose integrals are known."""
+    z, c = parabola(t, N)
+    m = np.concatenate([[0], np.logspace(-5, 5, 5000) / t])
+    a = lower + m
+    one, two = ((c[0] / (z + a[:, None]) ** k).sum(axis=1).real for k in (1, 2))
+    error = np.array([abs(one - np.exp(-a * t)).max(), (m * abs(two - t * np.exp(-a * t))).max(),
+                      abs(two - t * np.exp(-a * t)).max()])
+    bound = quadrature_bound(t, N, lower)
+    assert np.all(error <= bound) and np.all(bound <= 10 * error)

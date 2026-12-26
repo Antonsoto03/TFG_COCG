@@ -85,6 +85,42 @@ def parabola(times, N):
     return z, (2 * h * mu / np.pi) * w * np.exp(np.outer(t, z))
 
 
+def resolvent(z, lower=0.0):
+    """Bounds for (zI + H)^{-1}, H = E + lower I, E >= 0:  ||(zI + H)^{-1} r||_2 <= eta ||r||_2  and
+    ||(zI + H)^{-1} r||_E <= kappa ||r||_2, where ||v||_E^2 = v^H E v.  Not valid for z + lower in (-inf, 0]."""
+    s = z + lower
+    eta = 1 / np.where(s.real >= 0, abs(s), abs(s.imag))
+    return eta, 1 / np.sqrt(2 * (abs(s) + s.real))                          # max over m >= 0 of sqrt(m) / |s + m|
+
+
+def quadrature_bound(t, N, lower=0.0):
+    """Bounds for the quadrature error of (1 / 2 pi i) int e^{zt} F(z) dz with the nodes parabola(t, N).
+
+    Returns q[0], q[1], q[2], valid when ||F|| <= eta, kappa^2, eta^2 (see `resolvent`), respectively.  Standard
+    argument: the midpoint rule on the whole line, for an integrand analytic in the strip between two shifted
+    contours, has error <= sum of M / (exp(2 pi d / h) - 1) over both sides, M = integral of its modulus on the
+    line at distance d.  The discarded nodes are added.  The scalar integrals M are evaluated numerically.
+    """
+    h, mu = 3 / N, np.pi * N / (12 * t)
+
+    def modulus(u):
+        w = 1j * u + 1
+        z = mu * w ** 2
+        eta, kappa = resolvent(z, lower)
+        return mu / np.pi * abs(w) * np.exp(z.real * t) * np.array([eta, kappa ** 2, eta ** 2])
+
+    far = np.sqrt(1 + 800 / (mu * t))                                       # beyond this e^{zt} underflows
+    u = np.linspace(-far, far, 6001)
+    tail = 2 * h * modulus((np.arange(N, max(N, int(far / h)) + 1) + 0.5) * h).sum(axis=1)
+
+    def side(d):                                                            # d > 0 moves towards the spectrum
+        return modulus(u + 1j * d).sum(axis=1) * (u[1] - u[0]) / np.expm1(2 * np.pi * abs(d) / h)
+
+    inner = [side(d) for d in np.linspace(0.3, 0.98, 35) if mu * (1 - d) ** 2 + lower > 0]
+    outer = [side(-d) for d in np.linspace(0.3, 4, 75)]
+    return np.min(inner, axis=0) + np.min(outer, axis=0) + tail
+
+
 @dataclass
 class ExpResult:
     w: np.ndarray               # w[m] ~ exp(-t_m H) b
@@ -94,6 +130,8 @@ class ExpResult:
     status: str
     x: np.ndarray               # the node solutions x_j and the weights c[m, j]:  w[m] = Re sum_j c[m, j] x_j
     weights: np.ndarray
+    z: np.ndarray               # nodes z_j and final residual norms ||b - (z_j I + H) x_j||_2 (updated, not recomputed)
+    residuals: np.ndarray
 
     @property
     def nodes(self):
@@ -114,9 +152,9 @@ def exp_action(H, b, times, tol=1e-8, lower=0.0, N=None, maxiter=None):
         ratio = np.max(times) / np.min(times)
         N = int(np.ceil(np.sqrt(8 * ratio + 1) * np.log(100 / tol) / (2 * np.pi)))
     z, c = parabola(times, N)
-    dist = np.where(z.real >= -lower, abs(z + lower), abs(z.imag))
-    weights = abs(c) / dist
+    weights = abs(c) * resolvent(z, lower)[0]
     nb = np.linalg.norm(b)
     out = shifted_cocg(H, b, z, lambda res: (weights @ res).max() <= tol * nb, maxiter)
     history = out.residuals @ weights.T
-    return ExpResult((c @ out.x).real, out.iterations, history[-1], history, out.status, out.x, c)
+    return ExpResult((c @ out.x).real, out.iterations, history[-1], history, out.status, out.x, c, z,
+                     out.residuals[-1])
