@@ -1,6 +1,6 @@
 """Experiments for shifted COCG on multi-asset Black-Scholes problems:  python run_options.py [section ...]  (about 1 minute)
 
-Writes note/generated/options.json and note/generated/options.png.  Times are CPU times, taken one after another."""
+Writes note/generated/options.json, its figures (options*.png, *.pdf) and the tables case_*.tex.  Times are CPU times, taken one after another."""
 import os
 for v in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
     os.environ.setdefault(v, '1')
@@ -11,6 +11,7 @@ import time
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as sla
+from scipy.special import ndtr
 
 from csym import cocg
 from options import Market, grid, margrabe, price_and_greeks, setup
@@ -46,6 +47,17 @@ def timed(f):
     t = time.process_time()
     out = f()
     return out, time.process_time() - t
+
+
+def save(fig, name):
+    fig.savefig(OUT / f'{name}.png', dpi=160)
+    fig.savefig(OUT / f'{name}.pdf', metadata={'CreationDate': None})
+
+
+def flat(G):
+    """Outputs of price_and_greeks as plain numbers: delta1, delta2, ..."""
+    return {f'{k}{i + 1}' if np.size(v) > 1 else k: float(q) for k, v in G.items() if k not in ('iterations', 'error')
+            for i, q in enumerate(np.ravel(v))}
 
 
 def exchange():
@@ -110,7 +122,7 @@ def history(n=19):
     finish(ax, f'Three-asset barrier option, {b.size} unknowns')
     ax.set_ylabel(r'error in $e^{-TH}b$, relative to $\|b\|_2$')
     ax.legend(frameon=False, fontsize=8)
-    fig.savefig(OUT / 'options.png', dpi=160)
+    save(fig, 'options')
     return {'k': ks, 'error': err, 'bound': [bound[k] for k in ks]}
 
 
@@ -135,27 +147,32 @@ def versus(n=39, repeats=2):
             w, t = min((timed(lambda: f(q)) for _ in range(repeats)), key=lambda p: p[1])
             out[name].append({'parameter': q, 'seconds': t, 'error': np.linalg.norm(w - ref) / nb,
                               'price_error': g[s] * (w[s] - ref[s])})
+    draw_versus(out, b.size)
+    return out
+
+
+def draw_versus(out, unknowns=39 ** 3):
     fig, axis = plt.subplots(figsize=(5.2, 3.3), layout='constrained')
     styles = {'Shifted COCG': (BLUE, '-', 'o'), 'Lanczos, stored basis': (BLUE, '--', 'o'),
               'ADI (Craig-Sneyd)': (ORANGE, '-', 's'), 'Crank-Nicolson + CG': (MUTED, '-', '^')}
     for name, (c, ls, m) in styles.items():
         axis.plot([r['seconds'] for r in out[name]], [r['error'] for r in out[name]], color=c, ls=ls, marker=m,
                   ms=4, lw=1.4, label=name)
-    finish(axis, f'Three-asset barrier option, {b.size} unknowns')
+    finish(axis, f'Three-asset barrier option, {unknowns} unknowns')
     axis.set_xscale('log')
     axis.set_xlabel('CPU time (s, one thread)')
     axis.set_ylabel(r'error in $e^{-TH}b$, relative to $\|b\|_2$')
     axis.legend(frameon=False, fontsize=8)
-    fig.savefig(OUT / 'options_methods.png', dpi=160)
-    return out
+    save(fig, 'options_methods')
 
 
 def greeks(n=39):
     """Price, delta, gamma, theta and the seven parameter sensitivities, against the cost of the price alone."""
     ax = grid([62.5] * 3, [160] * 3, n)
     H, b, _ = setup(THREE, ax, basket)
-    _, t_price = timed(lambda: (setup(THREE, ax, basket), exp_action(H, b, 1.0, tol=TOL, lower=THREE.c)))
-    G, t_all = timed(lambda: price_and_greeks(THREE, ax, basket, 1.0, tol=TOL))
+    _, t_price = min((timed(lambda: (setup(THREE, ax, basket), exp_action(H, b, 1.0, tol=TOL, lower=THREE.c)))
+                      for _ in range(3)), key=lambda p: p[1])
+    G, t_all = min((timed(lambda: price_and_greeks(THREE, ax, basket, 1.0, tol=TOL)) for _ in range(3)), key=lambda p: p[1])
     G.pop('error')                                                         # see greeks_bound
     G = {k: v.tolist() if isinstance(v, np.ndarray) else v for k, v in G.items()}
     return {'values': G, 'seconds_price': t_price, 'seconds_all': t_all}
@@ -163,8 +180,6 @@ def greeks(n=39):
 
 def greeks_bound():
     """Computable error bounds of all outputs against their errors; reference: the same code with tol = 1e-12."""
-    flat = lambda G: {f'{k}{i + 1}' if np.size(v) > 1 else k: float(q) for k, v in G.items() if k != 'iterations'
-                      for i, q in enumerate(np.ravel(v))}
     out = []
     for n, tols in ((9, [1e-6]), (19, [1e-6]), (39, [1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8])):
         ax = grid([62.5] * 3, [160] * 3, n)
@@ -178,9 +193,59 @@ def greeks_bound():
     return out
 
 
+def greeks_exchange():
+    """Greeks of the exchange option of `exchange` against the derivatives of the closed form."""
+    S, (s1, s2), rho = 100.0, TWO.sigma, TWO.corr[0, 1]
+    v = np.sqrt(s1 ** 2 + s2 ** 2 - 2 * rho * s1 * s2)                      # T = 1 and S1 = S2, so d1 = v / 2 = -d2
+    phi = np.exp(-v ** 2 / 8) / np.sqrt(2 * np.pi)
+    exact = {'price': margrabe(S, S, 1.0, TWO), 'theta': S * phi * v / 2, 'delta1': ndtr(v / 2), 'delta2': -ndtr(-v / 2),
+             'gamma1': phi / (S * v), 'gamma2': phi / (S * v), 'r': 0.0, 'sigma1': S * phi * (s1 - rho * s2) / v,
+             'sigma2': S * phi * (s2 - rho * s1) / v, 'rho12': -S * phi * s1 * s2 / v}
+    rows = []
+    for n in (39, 79, 159):
+        G = flat(price_and_greeks(TWO, grid([20, 20], [500, 500], n), lambda S: np.maximum(S[0] - S[1], 0), 1.0, tol=1e-9))
+        rows.append({'n': n, 'error': {k: G[k] - exact[k] for k in exact}})
+    return {'exact': exact, 'grids': rows}
+
+
+def greeks_grid():
+    """Values on three grids whose spacing is halved each time (tol = 1e-8), to estimate the error of the spatial grid."""
+    return [{'n': n, 'values': flat(price_and_greeks(THREE, grid([62.5] * 3, [160] * 3, n), basket, 1.0, tol=1e-8))}
+            for n in (9, 19, 39)]
+
+
+NAMES = {'price': 'price', 'theta': r'$\partial_T$', 'r': r'$\partial_r$'}
+NAMES.update({f'{g}{i}': rf'$\{g.capitalize()}_{i}$' for g in ('delta', 'gamma') for i in (1, 2, 3)})
+NAMES.update({f'sigma{i}': rf'$\partial_{{\sigma_{i}}}$' for i in (1, 2, 3)})
+NAMES.update({f'rho{ij}': rf'$\partial_{{\rho_{{{ij}}}}}$' for ij in ('12', '13', '23')})
+
+
+def tables():
+    """LaTeX tables of note/options_case_study.tex, from the stored results only."""
+    d = json.loads((OUT / 'options.json').read_text(encoding='utf8'))
+
+    def sci(x):
+        m, e = f'{x:.1e}'.split('e')
+        return rf'${m}\cdot10^{{{int(e)}}}$'
+
+    def write(name, rows):
+        (OUT / f'case_{name}.tex').write_text('\n'.join(' & '.join(r) + r' \\' for r in rows) + '\n', encoding='utf8', newline='\n')
+
+    ex = d['greeks_exchange']
+    write('exchange', [[NAMES[k], f'${v:.5f}$'] + [sci(r['error'][k]) for r in ex['grids']]
+                       + ['--' if k == 'r' else f"{ex['grids'][1]['error'][k] / ex['grids'][2]['error'][k]:.2f}"]
+                       for k, v in ex['exact'].items()])
+    write('products', [[f"${r['n']}^3$", str(r['nodes'])] + [f"{r[m]['products']}" for m in ('shifted', 'separate', 'expm_multiply')]
+                       + [sci(r['shifted'][q]) for q in ('bound', 'error')] for r in d['barrier']])
+    grids = [r['values'] for r in d['greeks_grid']]
+    run = next(r for r in d['greeks_bound'] if r['n'] == 39 and r['tol'] == TOL)
+    write('greeks', [[NAMES[k], f'${v:.4f}$', sci(abs(v - grids[1][k]) / 3), sci(run['error'][k]), sci(run['bound'][k])]
+                     for k, v in grids[2].items()])
+
+
 SECTIONS = {'exchange': exchange, 'barrier': lambda: [compare(n) for n in (9, 19, 39)], 'maturities': maturities,
             'history': history, 'versus': versus, 'greeks': greeks,
-            'greeks_bound': greeks_bound}
+            'greeks_bound': greeks_bound, 'greeks_exchange': greeks_exchange, 'greeks_grid': greeks_grid}
 
 
 def main(names):
@@ -191,6 +256,8 @@ def main(names):
         out[name] = SECTIONS[name]()
         path.write_text(json.dumps(out, indent=1, default=float), encoding='utf8')
         print(name, 'done', flush=True)
+    if not names:
+        tables()
 
 
 if __name__ == '__main__':

@@ -26,6 +26,8 @@ cd ../note && pdflatex cocg_note && pdflatex cocg_note
 
 ## Ampliación: opciones multiactivo
 
+Texto completo, en inglés: [note/options_case_study.pdf](note/options_case_study.pdf) (7 páginas).
+
 En log-precios y tras un cambio de variable, Black–Scholes con activos correlacionados es `w' = -Hw` con `H` real simétrica definida positiva. La integral de contorno lleva a sistemas `(z_j I + H) x_j = b`, complejos simétricos y con `b` real, en los que COCG no sufre *breakdown* (Proposición 3.2 de la nota). Un único espacio de Krylov sirve para todos los nodos y vencimientos, con una cota calculable del error.
 
 Opción sobre una cesta de tres activos con barrera, 59 319 incógnitas, tolerancia 1e-6:
@@ -42,7 +44,7 @@ Opción sobre una cesta de tres activos con barrera, 59 319 incógnitas, toleran
 
 ![Coste frente a precisión](note/generated/options_methods.png)
 
-- **Lanczos guardando la base es unas 2 o 3 veces más rápido** que COCG desplazado: comparten espacio de Krylov y el segundo actualiza un par de vectores complejos por nodo. A cambio, COCG desplazado ocupa menos memoria (unos 36 vectores reales frente a 110 en el caso más preciso) y da una cota del error.
+- **Lanczos guardando la base es entre 1,4 y 2,7 veces más rápido** que COCG desplazado a igual precisión: comparten espacio de Krylov y el segundo actualiza un par de vectores complejos por nodo. A cambio, COCG desplazado ocupa menos memoria (unos 36 vectores reales frente a 110 en el caso más preciso) y da una cota del error.
 - Con error relativo en torno a 1e-3, suficiente para esta malla, ADI cuesta lo mismo que COCG desplazado. Por debajo de 1e-4 ganan con claridad los métodos de Krylov.
 - Un solo hilo, una sola máquina, mejor de dos medidas de tiempo de CPU.
 

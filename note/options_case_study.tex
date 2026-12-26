@@ -1,0 +1,281 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.6cm]{geometry}
+\usepackage{amsmath,amssymb,graphicx}
+% Optional packages: used when installed, with minimal substitutes otherwise.
+\IfFileExists{microtype.sty}{\usepackage{microtype}}{}
+\IfFileExists{booktabs.sty}{\usepackage{booktabs}}{%
+  \newcommand{\toprule}{\hline\noalign{\vskip2pt}}%
+  \newcommand{\midrule}{\noalign{\vskip2pt}\hline\noalign{\vskip2pt}}%
+  \newcommand{\bottomrule}{\noalign{\vskip2pt}\hline}%
+  \def\cmidrule(##1)##2{\cline{##2}}}
+\IfFileExists{amsthm.sty}{\usepackage{amsthm}}{%
+  \newcommand{\theoremstyle}[1]{}%
+  \newenvironment{proof}{\par\noindent\textit{Proof.}\ }{\hfill$\square$\par\medskip}}
+\IfFileExists{ltxcmds.sty}{\usepackage[hidelinks]{hyperref}}{%
+  \IfFileExists{url.sty}{\usepackage{url}}{\newcommand{\url}[1]{\texttt{##1}}}}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\theoremstyle{definition}
+\newtheorem{example}[theorem]{Example}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\C}{\mathbb{C}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\K}{\mathcal{K}}
+\newcommand{\bil}[2]{[#1,#2]}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\newcommand{\abs}[1]{\lvert #1\rvert}
+\DeclareMathOperator{\spn}{span}
+\DeclareMathOperator{\conv}{conv}
+\DeclareMathOperator{\dist}{dist}
+\DeclareMathOperator{\diag}{diag}
+\makeatletter\newcommand{\tableinput}[1]{\@@input #1 }\makeatother
+
+\title{Adjoint Greeks for multi-asset options by contour integration\\ and shifted COCG: a reproducible case study}
+\author{Antón Soto Martínez}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We price options on several correlated assets by finite differences and evaluate the matrix exponential by a contour integral. After a change of
+variables the semidiscrete Black--Scholes operator is real symmetric, so every node of the contour gives a complex symmetric linear system with
+a real right-hand side. The shifted COCG method solves all of them with one matrix--vector product per iteration, without storing a Krylov basis and
+without breakdown. A second run, for the adjoint problem, gives the derivatives with respect to the interest rate and to all volatilities and correlations, with
+a computable error bound. The ingredients are known, and the adjoint formula was published for hydraulic tomography; the purpose of this text is to put them together, prove
+what is needed, and measure them against the usual alternatives. In a three-asset example with 59\,319 unknowns, the price and 14 sensitivities take 207 products
+with the matrix, and the price alone takes 112. The method is not the fastest: Lanczos with a stored basis is up to about 2.7 times faster, and at low accuracy an
+ADI scheme does as well.
+\end{abstract}
+
+\section{Introduction}
+Risk management needs the derivatives of a price as much as the price. With $d$ correlated assets there are $d$ volatilities, $d(d-1)/2$ correlations and an interest rate; central
+differences need two valuations for each of them. Adjoint methods give all of them at a small multiple of the cost of one valuation, which is well known in
+finance \cite{capriotti2015,capriottigiles}. When the equation is solved by time stepping, however, the adjoint needs the forward solution at every time step, so it has to be
+stored or recomputed.
+
+A contour integral removes the time steps. The solution at the final time is a weighted sum of resolvents applied to the payoff, and its derivatives are weighted sums of
+products of a forward and an adjoint resolvent at the same node. Bakhos, Saibaba and Kitanidis \cite{bakhos} used this idea, with a single Krylov space for all nodes, in
+parabolic inverse problems. We apply it to option pricing, where the operator can be made symmetric and shorter recurrences are available.
+
+\paragraph{What is known.} Contour integrals for the Black--Scholes and Heston equations were studied by in 't Hout and Weideman \cite{houtweideman}, who in their preprint solve the linear systems with a direct method and
+suggest Krylov methods as an improvement. Krylov methods for option pricing go back at least to Druskin et al.\ \cite{druskin}. The conjugate gradient iteration for a positive definite matrix with a
+complex shift was analysed by McLean and Thomée \cite{mclean}, and shifted COCG is due to Takayama et al.\ \cite{takayama}.
+
+\paragraph{What this text adds.} The combination for options on several assets; a bound for the error of the sensitivities with constants that do not depend on the grid
+(Section~\ref{sec:greeks}, proved in \cite{bound}); and an open implementation in which every number and figure below can be regenerated. We claim no new method.
+
+\section{A symmetric form of the Black--Scholes equation}
+Let the assets have volatilities $\sigma_i$ and correlations $\rho_{ij}$, let $r$ be the interest rate, $a_{ij}=\rho_{ij}\sigma_i\sigma_j$, with $a$ positive definite, and
+$m_i=r-\frac12a_{ii}$. In the variables $x_i=\log S_i$ and time to maturity $\tau$, the price satisfies
+\[
+u_\tau=\tfrac12\sum_{i,j}a_{ij}\,\partial_{ij}u+\sum_im_i\,\partial_iu-ru,\qquad u(x,0)=\text{payoff}.
+\]
+Put $u=e^{\theta\cdot(x-\bar x)}w$, where $\bar x$ is the centre of the grid. The first-order terms are multiplied by $a\theta+m$, so they vanish for $\theta=-a^{-1}m$, and
+\begin{equation}\label{eq:pde}
+w_\tau=\tfrac12\sum_{i,j}a_{ij}\,\partial_{ij}w-c\,w,\qquad c=r+\tfrac12\,m^Ta^{-1}m .
+\end{equation}
+If $r\ge0$ then $c\ge0$. We use central differences on a uniform grid with $n$ interior nodes per axis, step $h_i$ in direction $i$, and zero Dirichlet data. This is exact for options that are knocked out at the
+boundary, and an approximation on a large domain for the others. The result is
+\begin{equation}\label{eq:ode}
+w'=-Hw,\quad w(0)=b,\qquad H=-\tfrac12\sum_{i,j}a_{ij}D_{ij}+cI .
+\end{equation}
+The matrices $D_{ij}$ are symmetric, also for $i\ne j$, where they are products of two commuting skew-symmetric matrices. Moreover $H-cI$ is positive definite on every grid
+\cite[proof of Lemma~2.1]{bound}, so $H\ge cI$.
+
+The change of variables needs constant coefficients. With local or stochastic volatility the operator cannot be symmetrized in this way in general, and the method below does not apply.
+
+\section{Contour integral and shifted COCG}
+\paragraph{Quadrature.} For $t>0$,
+\begin{equation}\label{eq:contour}
+e^{-tH}b=\frac1{2\pi i}\int_\Gamma e^{zt}(zI+H)^{-1}b\,dz\;\approx\;\operatorname{Re}\sum_{j=1}^Nc_j(t)\,x_j,\qquad (z_jI+H)x_j=b,
+\end{equation}
+where $\Gamma$ is the parabola of Weideman and Trefethen \cite{wt} and the $z_j$ are its nodes in the upper half-plane. The error decays like $\exp(-2\pi N/\sqrt{8L+1})$ for all $t$ in an interval with
+$t_{\max}/t_{\min}=L$. For one maturity, $N=9$ is enough for the tolerance $10^{-6}$ used below. The $x_j$ do not depend on $t$, so other maturities only need other weights.
+
+\paragraph{No breakdown.} The matrices $A_j=z_jI+H$ are complex symmetric, not Hermitian. The COCG method is the conjugate gradient recurrence with the bilinear form $x^Ty$ instead of
+the inner product. It may break down, because $x^Tx$ can vanish for $x\neq0$. Here it cannot: $b$ is real and $z_j\notin\R$, and in that case COCG started at zero does not break down before it reaches the solution, and
+its iterates are quasi-optimal \cite[Prop.~3.2]{note}. For positive definite $H$ this is essentially a result of McLean and Thomée \cite{mclean}.
+
+\paragraph{One Krylov space.} All the systems share the spaces $\K_k(H,b)$, and more is true.
+\begin{proposition}\label{prop:collinear}
+Let $r_k$ be the residual of $k$ steps of the conjugate gradient method for $Hx=b$ started at zero, and $\vartheta_1,\dots,\vartheta_k>0$ the Ritz values of $H$ in $\K_k(H,b)$. For $z\notin(-\infty,0]$, the COCG residual for $(zI+H)x=b$
+is $r_k/\pi_k(z)$, with
+\[
+\pi_k(z)=\prod_{i=1}^k\frac{\vartheta_i+z}{\vartheta_i}\neq0 .
+\]
+\end{proposition}
+\begin{proof}
+Both residuals lie in $\K_{k+1}(H,b)$. Both satisfy $v^Tr=0$ for every $v\in\K_k(H,b)$: this is the Galerkin condition of each method, and the spaces coincide. As $\K_{k+1}(H,b)$ has a real basis and one more
+dimension, the two residuals are proportional. Write $r_k=p(H)b$ with $p$ of degree $k$ and $p(0)=1$; the roots of $p$ are the Ritz values, so $p(\lambda)=\prod_i(1-\lambda/\vartheta_i)$. The residual of the shifted system is
+$q(H)b$ with $q(-z)=1$, because it equals $b-(zI+H)x_k$ with $x_k$ a polynomial in $H$ times $b$. Hence $q=p/p(-z)$, and $p(-z)=\pi_k(z)$.
+\end{proof}
+
+The factors follow from the coefficients $\alpha_k,\beta_k$ of the real recurrence for $H$:
+\[
+\pi_{k+1}=(1+\alpha_kz)\pi_k+\frac{\alpha_k\beta_{k-1}}{\alpha_{k-1}}(\pi_k-\pi_{k-1}),\qquad
+\alpha_k^{(z)}=\alpha_k\frac{\pi_k}{\pi_{k+1}},\qquad \beta_k^{(z)}=\beta_k\Bigl(\frac{\pi_k}{\pi_{k+1}}\Bigr)^2 .
+\]
+Each iteration takes one real product with $H$ and, for each node, the update of two complex vectors.
+
+\paragraph{Error bound.} Since $H\ge cI$ is symmetric, the error of \eqref{eq:contour} due to the residuals $r^{(j)}$ is at most
+\begin{equation}\label{eq:bound}
+\sum_j\abs{c_j(t)}\,\frac{\norm{r^{(j)}}_2}{\dist(-z_j,[c,\infty))},
+\end{equation}
+which is available at every iteration and is our stopping criterion.
+
+\paragraph{Relation to Lanczos.} The iterates are $x_j=\norm b_2V_k(T_k+z_jI)^{-1}e_1$, with $V_k$ the Lanczos basis and $T_k$ the tridiagonal matrix. So, up to the quadrature error, the result is the well-known approximation
+$\norm b_2V_ke^{-tT_k}e_1$ \cite{hl}. Shifted COCG does not converge faster than Lanczos. Its advantages are that it does not store $V_k$, that \eqref{eq:bound} comes at no cost, and that the $x_j$ are
+what the sensitivities need.
+
+\section{Sensitivities}\label{sec:greeks}
+Let $s$ be the grid node of interest, $e_s$ its unit vector and $g=e^{\theta\cdot(x_s-\bar x)}$, so that the price is $P=g\,e_s^Tw$.
+
+\paragraph{Delta, gamma and theta.} They come from the first run: $\Delta_i$ and $\Gamma_i$ from central differences of $u$ around $s$, and $\partial_TP=-g\,e_s^THw$.
+
+\paragraph{Parameters of the model.} Let $\partial$ be the derivative with respect to $r$, some $\sigma_i$ or some $\rho_{ij}$. Differentiating $(z_jI+H)x_j=b$ gives
+$\partial x_j=(z_jI+H)^{-1}(\partial b-\partial H\,x_j)$. Let $(z_jI+H)y_j=e_s$. As $z_jI+H$ is symmetric, $e_s^T(z_jI+H)^{-1}=y_j^T$, transposed and not conjugated, and
+\begin{equation}\label{eq:adjoint}
+e_s^T\partial w=-\operatorname{Re}\sum_jc_j\,y_j^T\,\partial H\,x_j+v^T\partial b,\qquad v=\operatorname{Re}\sum_jc_j\,y_j .
+\end{equation}
+The $y_j$ depend on no parameter, and $e_s$ is real, so one more run of shifted COCG with the same matrix serves for all of them. The rest is explicit: with $\xi=x-\bar x$,
+\[
+\partial P=g\,\bigl(e_s^T\partial w+(\partial\theta\cdot\xi_s)\,w_s\bigr),\qquad \partial b=-(\partial\theta\cdot\xi)\,b,\qquad
+\partial H=-\tfrac12\sum_{i,j}\partial a_{ij}D_{ij}+\partial c\,I,
+\]
+\[
+\partial\theta=-a^{-1}(\partial m+\partial a\,\theta),\qquad \partial c=\partial r-\tfrac12(\partial m\cdot\theta+m\cdot\partial\theta).
+\]
+Since $\partial H$ is a combination of the $D_{ij}$, the numbers $\operatorname{Re}\sum_jc_jy_j^TD_{ij}x_j$ are computed once and serve for every parameter. These are the exact derivatives of the discrete price, up to the
+errors of the solver. Without symmetry the same idea works with the transposed matrix; symmetry means that the same code and matrix are used twice.
+
+\paragraph{Error bound.} Write $E=H-cI$ and $\norm v_E^2=v^HEv$. The main term of the error of \eqref{eq:adjoint} is bounded with
+\[
+\abs{y^T(\partial H-\partial c\,I)\,x}\le\gamma\,\norm y_E\norm x_E,\qquad \gamma=\max\abs{\lambda(a^{-1}\partial a)},
+\]
+which holds on every grid. The errors of $x_j$ and $y_j$ in this norm are at most $\bigl(2(\abs{s_j}+\operatorname{Re}s_j)\bigr)^{-1/2}$ times the residual norms, with $s_j=z_j+c$. The complete bound, with the
+quadrature error, is proved in \cite{bound}. It costs no further products with $H$.
+
+\section{Experiments}
+The code is in Python with SciPy sparse matrices. Unless stated otherwise the tolerance for \eqref{eq:bound}, relative to $\norm b_2$, is $10^{-6}$.
+
+\subsection{Exchange option: comparison with a closed formula}
+Two assets, $S_1=S_2=100$, $\sigma=(0.2,0.3)$, $\rho=0.5$, $r=0.03$, one year, payoff $\max(S_1-S_2,0)$. The price has a closed form \cite{margrabe}, and so do its derivatives. Table~\ref{tab:exchange}
+shows errors that decrease about four times when the step is halved, as expected from second-order differences.
+
+\begin{table}[!htb]
+\centering
+\caption{Exchange option: exact values and errors with $n$ nodes per axis on $[20,500]^2$, solver tolerance $10^{-9}$. Last column: quotient of the last two errors.}
+\label{tab:exchange}
+\begin{tabular}{lrrrrr}
+\toprule
+& exact & $n=39$ & $n=79$ & $n=159$ & quotient\\
+\midrule
+\tableinput{generated/case_exchange.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Three-asset barrier option}
+A call on the average of three assets with strike $100$, one year, knocked out when any price leaves $(62.5,160)$; all prices are $100$, $\sigma=(0.2,0.3,0.25)$, $\rho_{12}=0.5$, $\rho_{13}=0.2$, $\rho_{23}=-0.3$,
+$r=0.03$. Table~\ref{tab:products} counts products with $H$. Sharing the Krylov space saves a factor of six over solving each system with its own COCG run. The comparison with SciPy's \texttt{expm\_multiply} \cite{alm} is
+not on equal terms, as that routine works to machine precision; it shows what an off-the-shelf solution costs.
+
+\begin{table}[!htb]
+\centering
+\caption{Barrier option: products with $H$ for the price, and relative error of shifted COCG with its bound \eqref{eq:bound}.}
+\label{tab:products}
+\begin{tabular}{rrrrrrr}
+\toprule
+& & \multicolumn{3}{c}{products with $H$} & \multicolumn{2}{c}{shifted COCG}\\
+unknowns & $N$ & shifted & separate & \texttt{expm\_multiply} & bound & error\\
+\midrule
+\tableinput{generated/case_products.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Twelve monthly maturities, on a grid with $29^3$ unknowns, need 84 products; the last one alone needs 83. Figure~\ref{fig:bound} compares the error with the bound during the iteration. The bound is safe, but
+it becomes pessimistic as the iteration advances, mainly because it adds the errors of the nodes, which in fact cancel.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.66\textwidth]{generated/options.pdf}
+\caption{Error and bound \eqref{eq:bound} at each iteration, $N=14$ nodes.}
+\label{fig:bound}
+\end{figure}
+
+\subsection{Computing time}
+Figure~\ref{fig:methods} compares four ways of advancing the same semidiscrete problem: shifted COCG; Lanczos with a stored basis; a modified Craig--Sneyd ADI scheme \cite{hw}; and Crank--Nicolson with conjugate gradients. The last two start
+with damped steps, because the payoff is not smooth \cite{rannacher}. In three dimensions we use the ADI parameter $6/13$; we have only checked its stability numerically, for random correlations.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.74\textwidth]{generated/options_methods.pdf}
+\caption{Error against CPU time for $39^3$ unknowns. One thread, one computer, best of two runs; differences of a few hundredths of a second are not significant.}
+\label{fig:methods}
+\end{figure}
+
+\begin{itemize}
+\item Lanczos with a stored basis is between 1.4 and 2.7 times faster than shifted COCG at the same accuracy, with the larger factors at high accuracy (interpolated from the figure). It stores up to 110 real vectors here, against about 36 for the two complex vectors per node of shifted COCG.
+\item For errors of about $10^{-3}$ the ADI scheme costs about the same as shifted COCG. Below $10^{-4}$ both Krylov methods are clearly better. In 't Hout and Weideman \cite{houtweideman} place that point at about $10^{-5}$ for the Heston equation, with a direct solver;
+problem, norm and computer are different.
+\item The error of the spatial grid for this price is about $0.015$, or $0.4\,\%$. High accuracy in time does not improve the price on this grid.
+\end{itemize}
+
+\subsection{Sensitivities}
+Table~\ref{tab:greeks} lists the price and its 14 sensitivities. The two runs take 112 and 95 products. In CPU time everything takes 1.9 seconds and the price alone 1.0, whereas central differences would need 14 more valuations for the seven parameters.
+
+\begin{table}[!htb]
+\centering
+\caption{Barrier option, $39^3$ unknowns. Grid error: a third of the difference with the grid of double step, which assumes order two. Solver error and guaranteed bound: for tolerance $10^{-6}$, with respect to a
+solution with tolerance $10^{-12}$.}
+\label{tab:greeks}
+\begin{tabular}{lrrrr}
+\toprule
+& value & grid error (est.) & solver error & bound\\
+\midrule
+\tableinput{generated/case_greeks.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+The solver error is always far below the estimated error of the grid. The bound guarantees this for the price, the interest rate and the volatilities. For the correlations it is similar to the grid error or somewhat larger, and a smaller tolerance would be needed.
+For delta, gamma and theta it is too pessimistic to be useful. The grid estimates should be read with care: for $\Delta_2$, $\Gamma_1$ and $\rho_{12}$ the values on three grids do not yet show order two, and the tiny figure for $\Delta_2$ is a coincidence.
+
+\section{Conclusions}
+For options on a few assets with constant coefficients, two runs of a short recurrence give the price and all the first-order sensitivities to the parameters, without time steps, without storing the history or a Krylov basis, and with a computable
+bound. If only the price is needed and memory is not a concern, Lanczos with a stored basis is the better choice; if low accuracy is enough, an ADI scheme is as good and applies to more general models.
+
+The method has clear limits. It needs constant coefficients. The grid grows as $n^d$, so more than three or four assets are out of reach. There is no preconditioning, and the number of iterations roughly doubles when the step is halved. The bound covers
+neither the spatial grid nor rounding errors. Early exercise is not considered.
+
+\paragraph{Reproducibility.} The code, the tests and the stored results are at \url{https://github.com/Antonsoto03/TFG_COCG}; \texttt{python run\_options.py} regenerates the tables and figures.
+
+\paragraph{Use of AI tools.} The code, the experiments and the draft of this text were prepared with the assistance of Claude (Anthropic).
+
+\begin{thebibliography}{99}\small\setlength{\itemsep}{2pt}
+\bibitem{alm} A. H. Al-Mohy and N. J. Higham, Computing the action of the matrix exponential, with an application to exponential integrators, \emph{SIAM J. Sci. Comput.} 33 (2011), 488--511.
+\bibitem{bakhos} T. Bakhos, A. K. Saibaba and P. K. Kitanidis, A fast algorithm for parabolic PDE-based inverse problems based on Laplace transforms and flexible Krylov solvers, \emph{J. Comput. Phys.} 299 (2015), 940--954.
+\bibitem{capriottigiles} L. Capriotti and M. Giles, 15 years of adjoint algorithmic differentiation in finance, SSRN preprint, 2023, \texttt{doi:10.2139/ssrn.4588939}.
+\bibitem{capriotti2015} L. Capriotti, Y. Jiang and A. Macrina, Real-time risk management: an AAD-PDE approach, \emph{Int. J. Financ. Eng.} 2 (2015), 1550039.
+\bibitem{druskin} V. Druskin, L. Knizhnerman, T. Tamarchenko and S. Kostek, Krylov subspace reduction and its extensions for option pricing, \emph{J. Comput. Finance} 1 (1997), 63--79.
+\bibitem{hl} M. Hochbruck and C. Lubich, On Krylov subspace approximations to the matrix exponential operator, \emph{SIAM J. Numer. Anal.} 34 (1997), 1911--1925.
+\bibitem{houtweideman} K. J. in 't Hout and J. A. C. Weideman, A contour integral method for the Black--Scholes and Heston equations, \emph{SIAM J. Sci. Comput.} 33 (2011), 763--785. Preprint: arXiv:0912.0434v1.
+\bibitem{hw} K. J. in 't Hout and B. D. Welfert, Unconditional stability of second-order ADI schemes applied to multi-dimensional diffusion equations with mixed derivative terms, \emph{Appl. Numer. Math.} 59 (2009), 677--692.
+\bibitem{margrabe} W. Margrabe, The value of an option to exchange one asset for another, \emph{J. Finance} 33 (1978), 177--186.
+\bibitem{mclean} W. McLean and V. Thomée, Iterative solution of shifted positive-definite linear systems arising in a numerical method for the heat equation based on Laplace transformation and quadrature, \emph{ANZIAM J.} 53 (2011), 134--155.
+\bibitem{rannacher} R. Rannacher, Finite element solution of diffusion problems with irregular data, \emph{Numer. Math.} 43 (1984), 309--327.
+\bibitem{note} A. Soto Martínez, The COCG method for complex symmetric linear systems, 2026, \texttt{note/cocg\_note.pdf} in the repository.
+\bibitem{bound} A. Soto Martínez, A computable error bound for adjoint sensitivities from shifted Krylov solves, 2026, \texttt{note/greeks\_bound.pdf} in the repository.
+\bibitem{takayama} R. Takayama, T. Hoshi, T. Sogabe, S.-L. Zhang and T. Fujiwara, Linear algebraic calculation of the Green's function for large-scale electronic structure theory, \emph{Phys. Rev. B} 73 (2006), 165108.
+\bibitem{wt} J. A. C. Weideman and L. N. Trefethen, Parabolic and hyperbolic contours for computing the Bromwich integral, \emph{Math. Comp.} 76 (2007), 1341--1356.
+\end{thebibliography}
+\end{document}
